@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particle Physics Simulator</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0a;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+        }
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0f0;
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border: 1px solid #0f0;
+            border-radius: 5px;
+            font-size: 12px;
+        }
+        .controls h1 {
+            font-size: 16px;
+            margin-bottom: 15px;
+            color: #0f0;
+        }
+        .controls label {
+            display: block;
+            margin: 10px 0 5px;
+        }
+        .controls input[type="range"] {
+            width: 150px;
+            accent-color: #0f0;
+        }
+        .controls button {
+            margin-top: 15px;
+            padding: 8px 16px;
+            background: transparent;
+            color: #0f0;
+            border: 1px solid #0f0;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .controls button:hover {
+            background: #0f0;
+            color: #000;
+        }
+        .stats {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #0f0;
+            background: rgba(0,0,0,0.8);
+            padding: 15px;
+            border: 1px solid #0f0;
+            border-radius: 5px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    
+    <div class="controls">
+        <h1>⚛️ PARTICLE PHYSICS</h1>
+        
+        <label>Gravity: <span id="gravityVal">0.5</span></label>
+        <input type="range" id="gravity" min="0" max="2" step="0.1" value="0.5">
+        
+        <label>Particles: <span id="countVal">200</span></label>
+        <input type="range" id="count" min="50" max="1000" step="50" value="200">
+        
+        <label>Attraction: <span id="attractVal">0</span></label>
+        <input type="range" id="attract" min="-1" max="1" step="0.1" value="0">
+        
+        <label>Trail Length: <span id="trailVal">20</span></label>
+        <input type="range" id="trail" min="0" max="50" step="5" value="20">
+        
+        <button onclick="reset()">RESET</button>
+        <button onclick="explode()">EXPLODE</button>
+        <button onclick="implode()">IMPLODE</button>
+    </div>
+    
+    <div class="stats">
+        <div>FPS: <span id="fps">0</span></div>
+        <div>Particles: <span id="particleCount">0</span></div>
+        <div>Collisions: <span id="collisions">0</span></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let width, height;
+        let particles = [];
+        let mouse = { x: 0, y: 0, down: false };
+        let config = {
+            gravity: 0.5,
+            count: 200,
+            attraction: 0,
+            trailLength: 20,
+            friction: 0.99,
+            bounce: 0.8
+        };
+        let stats = { fps: 0, collisions: 0 };
+        let lastTime = performance.now();
+        let frameCount = 0;
+        
+        // Resize handler
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+        
+        // Particle class
+        class Particle {
+            constructor(x, y) {
+                this.x = x || Math.random() * width;
+                this.y = y || Math.random() * height;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.radius = Math.random() * 3 + 2;
+                this.mass = this.radius * this.radius;
+                this.hue = Math.random() * 60 + 100; // Green-ish
+                this.trail = [];
+            }
+            
+            update() {
+                // Store trail
+                if (config.trailLength > 0) {
+                    this.trail.push({ x: this.x, y: this.y });
+                    if (this.trail.length > config.trailLength) {
+                        this.trail.shift();
+                    }
+                }
+                
+                // Apply gravity
+                this.vy += config.gravity * 0.1;
+                
+                // Apply mouse attraction/repulsion
+                if (mouse.down) {
+                    const dx = mouse.x - this.x;
+                    const dy = mouse.y - this.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist > 10) {
+                        const force = 500 / (dist * dist);
+                        this.vx += (dx / dist) * force;
+                        this.vy += (dy / dist) * force;
+                    }
+                }
+                
+                // Apply global attraction
+                if (config.attraction !== 0) {
+                    const cx = width / 2;
+                    const cy = height / 2;
+                    const dx = cx - this.x;
+                    const dy = cy - this.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist > 10) {
+                        this.vx += (dx / dist) * config.attraction * 0.5;
+                        this.vy += (dy / dist) * config.attraction * 0.5;
+                    }
+                }
+                
+                // Apply friction
+                this.vx *= config.friction;
+                this.vy *= config.friction;
+                
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // Bounce off walls
+                if (this.x < this.radius) {
+                    this.x = this.radius;
+                    this.vx *= -config.bounce;
+                } else if (this.x > width - this.radius) {
+                    this.x = width - this.radius;
+                    this.vx *= -config.bounce;
+                }
+                
+                if (this.y < this.radius) {
+                    this.y = this.radius;
+                    this.vy *= -config.bounce;
+                } else if (this.y > height - this.radius) {
+                    this.y = height - this.radius;
+                    this.vy *= -config.bounce;
+                }
+            }
+            
+            draw() {
+                // Draw trail
+                if (this.trail.length > 1) {
+                    ctx.beginPath();
+                    ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                    for (let i = 1; i < this.trail.length; i++) {
+                        ctx.lineTo(this.trail[i].x, this.trail[i].y);
+                    }
+                    ctx.strokeStyle = `hsla(${this.hue}, 100%, 50%, 0.3)`;
+                    ctx.lineWidth = this.radius * 0.5;
+                    ctx.stroke();
+                }
+                
+                // Draw particle
+                const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                const brightness = Math.min(50 + speed * 5, 100);
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = `hsl(${this.hue}, 100%, ${brightness}%)`;
+                ctx.fill();
+                
+                // Glow effect
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius * 2, 0, Math.PI * 2);
+                const gradient = ctx.createRadialGradient(
+                    this.x, this.y, 0,
+                    this.x, this.y, this.radius * 2
+                );
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 50%, 0.3)`);
+                gradient.addColorStop(1, 'transparent');
+                ctx.fillStyle = gradient;
+                ctx.fill();
+            }
+            
+            collideWith(other) {
+                const dx = other.x - this.x;
+                const dy = other.y - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const minDist = this.radius + other.radius;
+                
+                if (dist < minDist) {
+                    stats.collisions++;
+                    
+                    // Elastic collision
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+                    
+                    const dvx = this.vx - other.vx;
+                    const dvy = this.vy - other.vy;
+                    const dvn = dvx * nx + dvy * ny;
+                    
+                    if (dvn > 0) {
+                        const m1 = this.mass;
+                        const m2 = other.mass;
+                        const f = 2 * dvn / (m1 + m2);
+                        
+                        this.vx -= f * m2 * nx;
+                        this.vy -= f * m2 * ny;
+                        other.vx += f * m1 * nx;
+                        other.vy += f * m1 * ny;
+                    }
+                    
+                    // Separate particles
+                    const overlap = (minDist - dist) / 2;
+                    this.x -= overlap * nx;
+                    this.y -= overlap * ny;
+                    other.x += overlap * nx;
+                    other.y += overlap * ny;
+                }
+            }
+        }
+        
+        // Initialize particles
+        function init() {
+            particles = [];
+            for (let i = 0; i < config.count; i++) {
+                particles.push(new Particle());
+            }
+        }
+        
+        function reset() {
+            stats.collisions = 0;
+            init();
+        }
+        
+        function explode() {
+            particles.forEach(p => {
+                const dx = p.x - width / 2;
+                const dy = p.y - height / 2;
+                const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                p.vx += (dx / dist) * 20;
+                p.vy += (dy / dist) * 20;
+            });
+        }
+        
+        function implode() {
+            particles.forEach(p => {
+                const dx = width / 2 - p.x;
+                const dy = height / 2 - p.y;
+                const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                p.vx += (dx / dist) * 20;
+                p.vy += (dy / dist) * 20;
+            });
+        }
+        
+        // Animation loop
+        function animate() {
+            // Clear with fade effect
+            ctx.fillStyle = 'rgba(10, 10, 10, 0.2)';
+            ctx.fillRect(0, 0, width, height);
+            
+            // Update and draw particles
+            for (let i = 0; i < particles.length; i++) {
+                particles[i].update();
+                
+                // Check collisions (simplified - only check nearby)
+                for (let j = i + 1; j < particles.length; j++) {
+                    const dx = particles[j].x - particles[i].x;
+                    const dy = particles[j].y - particles[i].y;
+                    if (Math.abs(dx) < 20 && Math.abs(dy) < 20) {
+                        particles[i].collideWith(particles[j]);
+                    }
+                }
+                
+                particles[i].draw();
+            }
+            
+            // FPS counter
+            frameCount++;
+            const now = performance.now();
+            if (now - lastTime >= 1000) {
+                stats.fps = frameCount;
+                frameCount = 0;
+                lastTime = now;
+                document.getElementById('fps').textContent = stats.fps;
+                document.getElementById('particleCount').textContent = particles.length;
+                document.getElementById('collisions').textContent = stats.collisions;
+            }
+            
+            requestAnimationFrame(animate);
+        }
+        
+        // Event listeners
+        canvas.addEventListener('mousedown', (e) => {
+            mouse.down = true;
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+        
+        canvas.addEventListener('mousemove', (e) => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+        
+        canvas.addEventListener('mouseup', () => mouse.down = false);
+        canvas.addEventListener('mouseleave', () => mouse.down = false);
+        
+        // Control listeners
+        document.getElementById('gravity').addEventListener('input', (e) => {
+            config.gravity = parseFloat(e.target.value);
+            document.getElementById('gravityVal').textContent = config.gravity;
+        });
+        
+        document.getElementById('count').addEventListener('input', (e) => {
+            config.count = parseInt(e.target.value);
+            document.getElementById('countVal').textContent = config.count;
+            init();
+        });
+        
+        document.getElementById('attract').addEventListener('input', (e) => {
+            config.attraction = parseFloat(e.target.value);
+            document.getElementById('attractVal').textContent = config.attraction;
+        });
+        
+        document.getElementById('trail').addEventListener('input', (e) => {
+            config.trailLength = parseInt(e.target.value);
+            document.getElementById('trailVal').textContent = config.trailLength;
+        });
+        
+        // Start
+        init();
+        animate();
+    </script>
+</body>
+</html>
